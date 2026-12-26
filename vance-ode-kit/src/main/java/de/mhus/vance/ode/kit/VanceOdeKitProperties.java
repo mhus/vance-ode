@@ -30,8 +30,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class VanceOdeKitProperties implements OdeInboundEndpoint {
 
     /**
-     * Base path of the kit endpoints, which answer at {@code <path>/capabilities}
-     * and {@code <path>/build}.
+     * Base path of the kit endpoint, which answers at {@code <path>/build}.
      *
      * <p><b>Why this is a fixed sub-path and not the whole endpoint address</b>,
      * unlike the sibling modules: the reader configures the <i>application</i>

@@ -40,21 +40,17 @@ class StaticKitSourceTest {
     }
 
     @Test
-    void fromClasspath_declaresAContentRevision() {
-        KitSource source = StaticKitSource.fromClasspath("acme-crm", "kits/acme-crm");
-
-        OdeKitDeclaration declaration = source.declare();
-        assertThat(declaration.id()).isEqualTo("acme-crm");
-        assertThat(declaration.revision())
-                .isEqualTo(KitTreeHash.of(source.build(REQUEST).files()));
+    void fromClasspath_isAddressedByItsId() {
+        assertThat(StaticKitSource.fromClasspath("acme-crm", "kits/acme-crm").id())
+                .isEqualTo("acme-crm");
     }
 
     @Test
     void fromClasspath_withATreeThatRepeatsTheBaseSegment_keepsEveryFile() {
         // Searching the whole address for "/nested/" finds the last occurrence,
         // so nested/manuals/nested/a.md came out as "a.md" and replaced the
-        // real one — in the bundle and in the revision hash alike, so nothing
-        // looked wrong from either end. A manual would simply be missing.
+        // real one — so nothing looked wrong from either
+        // end. A manual would simply be missing.
         KitSource source = StaticKitSource.fromClasspath("nested", "nested");
 
         assertThat(source.build(REQUEST).files())
@@ -92,7 +88,7 @@ class StaticKitSourceTest {
         // An empty bundle would surface at the far end as "delivered without a
         // descriptor", which sends whoever debugs it to the wrong end.
         assertThatThrownBy(() -> StaticKitSource
-                .fromClasspath("ghost", "kits/does-not-exist").declare())
+                .fromClasspath("ghost", "kits/does-not-exist").build(REQUEST))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("is the kit packaged?");
     }
@@ -101,35 +97,13 @@ class StaticKitSourceTest {
     void fromDirectory_picksUpAnEditWithoutRestart(@TempDir Path dir) throws Exception {
         Files.writeString(dir.resolve("kit.yaml"), "name: local\ndescription: d\n");
         KitSource source = StaticKitSource.fromDirectory("local", dir);
-        String before = source.declare().revision();
 
         Files.writeString(dir.resolve("kit.yaml"), "name: local\ndescription: changed\n");
 
         // A directory is where someone is editing. "Why is my change not
         // showing up" costs more than re-reading a few kilobytes.
-        assertThat(source.declare().revision()).isNotEqualTo(before);
-    }
-
-    @Test
-    void revision_ignoresCollectionOrder(@TempDir Path a, @TempDir Path b) throws Exception {
-        Files.writeString(a.resolve("kit.yaml"), "name: k\ndescription: d\n");
-        Files.writeString(a.resolve("z.md"), "z\n");
-        Files.writeString(b.resolve("z.md"), "z\n");
-        Files.writeString(b.resolve("kit.yaml"), "name: k\ndescription: d\n");
-
-        assertThat(StaticKitSource.fromDirectory("k", a).declare().revision())
-                .isEqualTo(StaticKitSource.fromDirectory("k", b).declare().revision());
-    }
-
-    @Test
-    void revision_changesWithContent(@TempDir Path dir) throws Exception {
-        Files.writeString(dir.resolve("kit.yaml"), "name: k\ndescription: d\n");
-        String before = StaticKitSource.fromDirectory("k", dir).declare().revision();
-
-        Files.writeString(dir.resolve("extra.md"), "new file\n");
-
-        assertThat(StaticKitSource.fromDirectory("k", dir).declare().revision())
-                .isNotEqualTo(before);
+        assertThat(new String(source.build(REQUEST).files().get(OdeKitBundle.DESCRIPTOR),
+                StandardCharsets.UTF_8)).contains("changed");
     }
 
     @Test
@@ -148,12 +122,5 @@ class StaticKitSourceTest {
                 "../escape.md", "no\n".getBytes(StandardCharsets.UTF_8))))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("must be relative");
-    }
-
-    @Test
-    void declaration_withoutRevision_isRefused() {
-        assertThatThrownBy(() -> new OdeKitDeclaration("k", "1.0", "  ", null))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("must declare a revision");
     }
 }

@@ -20,7 +20,6 @@ import de.mhus.vance.ode.inbound.OdeErrorResponse;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.SortedMap;
@@ -34,21 +33,16 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
-import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * The two endpoints Vancetope's kit provisioning speaks, over the published
+ * The endpoint Vancetope fetches a kit from, over the published
  * {@link KitSource} beans.
  *
- * <p>Everything here is boundary work — route, validate, pack, hand over. The
- * split between the endpoints is the point of the contract: {@code capabilities}
- * is what a reader asks on a schedule to find out whether anything changed, and
- * it must not build anything; {@code build} is what it asks when the answer was
- * yes.
+ * <p>Everything here is boundary work — route, validate, pack, hand over.
  *
  * <p><b>Build is a POST</b> although it changes nothing here, because the
  * request carries a structured body — and because a url is where caches and
@@ -59,103 +53,24 @@ import org.springframework.web.bind.annotation.RestController;
 @Slf4j
 public class OdeKitController {
 
-    private final List<KitSource> sources;
+    private final SortedMap<String, KitSource> sources;
     private final VanceOdeKitProperties properties;
 
     public OdeKitController(List<KitSource> sources, VanceOdeKitProperties properties) {
         this.properties = properties;
-        this.sources = List.copyOf(sources);
-        // Routing is resolved per request rather than held from here, because
-        // declare() is allowed to fail: a directory the operator creates on
-        // first deploy, an index that is not up yet. This module is embedded in
-        // software it does not own, and refusing to build a bean would stop
-        // that application from starting over a feature it merely offers.
-        //
-        // What can be answered at startup still is, because it is the more
-        // useful moment to hear it: two sources claiming one id means one of
-        // them is silently unreachable, and that is worth refusing over. A
-        // source that could not be asked is logged and left to the request
-        // path, where it gets another chance.
-        Map<String, String> declared = new TreeMap<>();
-        for (KitSource source : this.sources) {
-            String id;
-            try {
-                id = source.declare().id();
-            } catch (RuntimeException e) {
-                log.error("Kit source {} could not declare itself; it is left out until it can",
-                        source.getClass().getName(), e);
-                continue;
-            }
-            String clash = declared.put(id, source.getClass().getName());
-            if (clash != null) {
-                throw new IllegalStateException("two kit sources both declare id '" + id
-                        + "': " + clash + " and " + source.getClass().getName());
-            }
-        }
-        log.info("Ode kit endpoint serving {} kit(s): {}", declared.size(), declared.keySet());
-    }
-
-    /**
-     * What is on offer, without building any of it.
-     *
-     * <p>An empty list is a normal answer — see {@link OdeKitCapabilities}.
-     */
-    @GetMapping("/capabilities")
-    public OdeKitCapabilities capabilities() {
-        return new OdeKitCapabilities(resolve().declarations());
-    }
-
-    /**
-     * Ask every source what it is offering, right now.
-     *
-     * <p>Sorted by id, not by bean-discovery order: that order is not stable
-     * between runs, and it decides the order of the capabilities list.
-     *
-     * <p>A source that throws is left out and counted rather than propagated.
-     * {@code declare()} is contractually cheap, so asking per request costs
-     * what {@code capabilities} already cost, and it buys the two things a
-     * startup snapshot cannot: a source that becomes available later shows up,
-     * and one that breaks later disappears instead of being served stale.
-     */
-    private Resolution resolve() {
-        SortedMap<String, Declared> byId = new TreeMap<>();
-        int unavailable = 0;
+        SortedMap<String, KitSource> byId = new TreeMap<>();
         for (KitSource source : sources) {
-            OdeKitDeclaration declaration;
-            try {
-                declaration = source.declare();
-            } catch (RuntimeException e) {
-                log.error("Kit source {} failed to declare itself; leaving it out of this answer",
-                        source.getClass().getName(), e);
-                unavailable++;
-                continue;
-            }
-            Declared clash = byId.putIfAbsent(declaration.id(), new Declared(declaration, source));
+            KitSource clash = byId.put(source.id(), source);
             if (clash != null) {
-                // Refused at startup when both sources could be asked then; if
-                // one only became declarable later there is nothing left to
-                // refuse, so the first by bean order is served and the loss is
-                // named rather than silent.
-                log.error("Kit sources {} and {} both declare id '{}'; serving the first",
-                        clash.source().getClass().getName(), source.getClass().getName(),
-                        declaration.id());
+                // Served by whichever came last would make one of them silently
+                // unreachable.
+                throw new IllegalStateException("two kit sources both use id '" + source.id()
+                        + "': " + clash.getClass().getName() + " and " + source.getClass().getName());
             }
         }
-        List<OdeKitDeclaration> declarations = new ArrayList<>(byId.size());
-        for (Declared declared : byId.values()) {
-            declarations.add(declared.declaration());
-        }
-        return new Resolution(byId, declarations, unavailable);
+        this.sources = byId;
+        log.info("Ode kit endpoint serving {} kit(s): {}", byId.size(), byId.keySet());
     }
-
-    /** One source and what it just said about itself. */
-    private record Declared(OdeKitDeclaration declaration, KitSource source) {}
-
-    /** What the sources say right now, and how many of them could not be asked. */
-    private record Resolution(
-            SortedMap<String, Declared> byId,
-            List<OdeKitDeclaration> declarations,
-            int unavailable) {}
 
     /**
      * Build one kit and hand it over as a zip.
@@ -175,26 +90,16 @@ public class OdeKitController {
             // and that is the reason the field exists.
             throw new OdeBadRequestException("tenant is required");
         }
-        Resolution resolution = resolve();
-        Declared declared = resolution.byId().get(request.kit());
-        if (declared == null) {
-            if (resolution.unavailable() > 0) {
-                // "This application does not serve that" is a 400 the caller is
-                // expected to act on, and we cannot honestly say it while a
-                // source that might have served it could not be asked. 5xx
-                // instead, which is the answer a reader backs off from.
-                throw new IllegalStateException("kit '" + request.kit() + "' is not among "
-                        + resolution.byId().keySet() + ", but " + resolution.unavailable()
-                        + " kit source(s) could not be asked");
-            }
+        KitSource source = sources.get(request.kit());
+        if (source == null) {
             throw new OdeBadRequestException("this application does not serve kit='"
-                    + request.kit() + "'; it serves " + resolution.byId().keySet());
+                    + request.kit() + "'; it serves " + sources.keySet());
         }
 
         log.debug("Building kit '{}' for {}/{} of instance '{}'",
                 request.kit(), request.tenant(), request.project(), request.instance());
 
-        byte[] archive = pack(declared.source().build(request), request.kit());
+        byte[] archive = pack(source.build(request), request.kit());
         if (archive.length > properties.getMaxBundleBytes()) {
             throw new BundleTooLargeException("kit '" + request.kit() + "' packs to "
                     + archive.length + " bytes, over the configured limit of "
@@ -211,9 +116,7 @@ public class OdeKitController {
      * Pack the bundle, entries sorted and without timestamps.
      *
      * <p>Both on purpose: the same bundle packed twice produces the same bytes,
-     * so a caller that hashes what it received sees „unchanged" when nothing
-     * changed. The revision travels separately, but an archive that differs on
-     * every request is confusing to anyone comparing downloads by hand.
+     * so an archive that differs from the previous one means the content did.
      */
     private static byte[] pack(OdeKitBundle bundle, String kitId) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();

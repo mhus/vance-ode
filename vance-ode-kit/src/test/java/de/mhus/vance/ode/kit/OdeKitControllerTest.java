@@ -17,7 +17,6 @@ package de.mhus.vance.ode.kit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -56,8 +55,8 @@ class OdeKitControllerTest {
         }
 
         @Override
-        public OdeKitDeclaration declare() {
-            return new OdeKitDeclaration(id, "1.4.0", "rev-" + id, "the " + id + " kit");
+        public String id() {
+            return id;
         }
 
         @Override
@@ -72,7 +71,7 @@ class OdeKitControllerTest {
         }
     }
 
-    /** Declares fine, falls over when asked to build. */
+    /** Falls over when asked to build. */
     private static final class FailingKitSource implements KitSource {
         private final String id;
 
@@ -81,36 +80,13 @@ class OdeKitControllerTest {
         }
 
         @Override
-        public OdeKitDeclaration declare() {
-            return new OdeKitDeclaration(id, null, "rev", null);
+        public String id() {
+            return id;
         }
 
         @Override
         public OdeKitBundle build(OdeKitBuildRequest request) {
             throw new IllegalStateException("the index is offline");
-        }
-    }
-
-    /**
-     * Cannot say what it is yet — a directory the operations team creates on
-     * first deploy, an index that comes up after the context does.
-     */
-    private static final class UndeclarableKitSource implements KitSource {
-
-        boolean ready;
-
-        @Override
-        public OdeKitDeclaration declare() {
-            if (!ready) {
-                throw new IllegalArgumentException("not a directory: /var/lib/acme/kit");
-            }
-            return new OdeKitDeclaration("late", null, "rev-late", null);
-        }
-
-        @Override
-        public OdeKitBundle build(OdeKitBuildRequest request) {
-            return new OdeKitBundle(Map.of(OdeKitBundle.DESCRIPTOR,
-                    "name: late\ndescription: d\n".getBytes(StandardCharsets.UTF_8)));
         }
     }
 
@@ -123,24 +99,6 @@ class OdeKitControllerTest {
         mvc = MockMvcBuilders
                 .standaloneSetup(new OdeKitController(List.of(source), new VanceOdeKitProperties()))
                 .build();
-    }
-
-    @Test
-    void capabilities_listsWhatIsDeclared() throws Exception {
-        mvc.perform(get(PATH + "/capabilities"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.kits[0].id").value("acme-crm"))
-                .andExpect(jsonPath("$.kits[0].revision").value("rev-acme-crm"))
-                .andExpect(jsonPath("$.kits[0].version").value("1.4.0"));
-    }
-
-    @Test
-    void capabilities_doesNotBuildAnything() throws Exception {
-        mvc.perform(get(PATH + "/capabilities")).andExpect(status().isOk());
-
-        // The whole reason the endpoints are split: a reader asks this on a
-        // schedule, and it must not cost what an install costs.
-        assertThat(source.requests).isEmpty();
     }
 
     @Test
@@ -285,7 +243,7 @@ class OdeKitControllerTest {
                 List.of(new RecordingKitSource("dup"), new RecordingKitSource("dup")),
                 new VanceOdeKitProperties()))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("both declare id 'dup'");
+                .hasMessageContaining("both use id 'dup'");
     }
 
     @Test
@@ -326,53 +284,9 @@ class OdeKitControllerTest {
     }
 
     @Test
-    void construction_withASourceThatCannotDeclareItselfYet_doesNotStopTheHost() {
-        // A directory the operations team creates on first deploy must not keep
-        // the embedding application's context from starting.
-        OdeKitController controller = new OdeKitController(
-                List.of(new UndeclarableKitSource(), source), new VanceOdeKitProperties());
-
-        assertThat(controller.capabilities().kits())
-                .singleElement()
-                .satisfies(k -> assertThat(k.id()).isEqualTo("acme-crm"));
-    }
-
-    @Test
-    void capabilities_picksUpASourceThatBecameDeclarableAfterStartup() {
-        UndeclarableKitSource late = new UndeclarableKitSource();
-        OdeKitController controller = new OdeKitController(
-                List.of(late, source), new VanceOdeKitProperties());
-        assertThat(controller.capabilities().kits()).hasSize(1);
-
-        late.ready = true;
-
-        // Resolved per request precisely so this works — declare() is cheap by
-        // contract, and a startup snapshot could only ever go stale.
-        assertThat(controller.capabilities().kits()).hasSize(2);
-    }
-
-    @Test
-    void build_whenASourceCouldNotBeAsked_isNotReportedAsNotServed() throws Exception {
-        MockMvc partial = MockMvcBuilders
-                .standaloneSetup(new OdeKitController(
-                        List.of(new UndeclarableKitSource(), source), new VanceOdeKitProperties()))
-                .build();
-
-        // "This application does not serve that" is a 400 the caller acts on,
-        // and it cannot be said honestly while a source that might have served
-        // it could not be asked.
-        partial.perform(post(PATH + "/build")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"kit":"other","tenant":"acme"}"""))
-                .andExpect(status().isInternalServerError())
-                .andExpect(jsonPath("$.error").value("source_failed"));
-    }
-
-    @Test
     void build_paramWithoutAValue_isDroppedRatherThanCallingTheBodyInvalidJson()
             throws Exception {
-        // `params: {lang: }` in the caller's provisioning file arrives as a
+        // `params: {lang: }` in the caller's request arrives as a
         // JSON null. Map.copyOf used to throw on it inside deserialisation, and
         // the answer blamed the JSON — which was fine.
         mvc.perform(post(PATH + "/build")

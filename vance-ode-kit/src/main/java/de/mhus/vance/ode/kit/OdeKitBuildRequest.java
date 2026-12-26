@@ -24,7 +24,7 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>Every field is about <i>placement</i>, and the set is closed. It is enough
  * to assemble a kit for one project and enough to find the request again in this
- * application's log when someone reports that provisioning failed — which is
+ * application's log when someone reports that an install failed — which is
  * the reason it travels at all.
  *
  * <p>There is no field for the person who triggered it, and that is a decision
@@ -59,11 +59,7 @@ import org.jspecify.annotations.Nullable;
  *
  *        <p>Two things follow. Ignore keys you do not know rather than
  *        refusing — the caller cannot know your schema, and a refusal
- *        costs the whole install. And if these change what you build,
- *        make sure your {@link OdeKitDeclaration#revision()} does not
- *        pretend otherwise: it is declared by the parameter-free
- *        capabilities call, so the caller treats a params change as its
- *        own reason to refetch and does not expect you to encode it.
+ *        costs the whole install.
  */
 public record OdeKitBuildRequest(
         String kit,

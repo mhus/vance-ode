@@ -18,6 +18,7 @@ package de.mhus.vance.ode.kit;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -54,34 +55,21 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
  *       is editing, and „why is my change not showing up" is a worse cost than
  *       reading a few kilobytes per request.
  * </ul>
- *
- * <p>The revision is the content hash, so it moves exactly when the bytes move —
- * which is what {@link KitSource} asks for and what a version string cannot
- * promise.
  */
 public final class StaticKitSource implements KitSource {
 
     private final String id;
-    private final @Nullable String version;
-    private final @Nullable String description;
     private final Supplier<Map<String, byte[]>> loader;
 
     /** Non-null once loaded when this source caches; always null when it does not. */
     private volatile @Nullable Map<String, byte[]> cached;
     private final boolean cache;
 
-    private StaticKitSource(
-            String id,
-            @Nullable String version,
-            @Nullable String description,
-            Supplier<Map<String, byte[]>> loader,
-            boolean cache) {
+    private StaticKitSource(String id, Supplier<Map<String, byte[]>> loader, boolean cache) {
         if (id == null || id.isBlank()) {
             throw new IllegalArgumentException("a kit source needs an id");
         }
         this.id = id;
-        this.version = version;
-        this.description = description;
         this.loader = loader;
         this.cache = cache;
     }
@@ -91,31 +79,18 @@ public final class StaticKitSource implements KitSource {
      * classpath. Works inside a jar.
      */
     public static StaticKitSource fromClasspath(String id, String basePath) {
-        return fromClasspath(id, basePath, null, null);
-    }
-
-    public static StaticKitSource fromClasspath(
-            String id, String basePath, @Nullable String version, @Nullable String description) {
         String base = trimSlashes(basePath);
-        return new StaticKitSource(
-                id, version, description, () -> readClasspath(base), /*cache*/ true);
+        return new StaticKitSource(id, () -> readClasspath(base), /*cache*/ true);
     }
 
     /** Kit in a directory on disk. Re-read per request, so edits show up. */
     public static StaticKitSource fromDirectory(String id, Path directory) {
-        return fromDirectory(id, directory, null, null);
-    }
-
-    public static StaticKitSource fromDirectory(
-            String id, Path directory, @Nullable String version, @Nullable String description) {
-        return new StaticKitSource(
-                id, version, description,
-                () -> KitTreeHash.read(directory), /*cache*/ false);
+        return new StaticKitSource(id, () -> readDirectory(directory), /*cache*/ false);
     }
 
     @Override
-    public OdeKitDeclaration declare() {
-        return new OdeKitDeclaration(id, version, KitTreeHash.of(files()), description);
+    public String id() {
+        return id;
     }
 
     @Override
@@ -134,6 +109,27 @@ public final class StaticKitSource implements KitSource {
             cached = local;
         }
         return local;
+    }
+
+    /** Files of a directory tree, keyed by their {@code /}-separated relative path. */
+    private static Map<String, byte[]> readDirectory(Path root) {
+        if (!Files.isDirectory(root)) {
+            throw new IllegalArgumentException("not a directory: " + root);
+        }
+        Map<String, byte[]> files = new TreeMap<>();
+        try (var walk = Files.walk(root)) {
+            walk.filter(Files::isRegularFile).forEach(file -> {
+                String relative = root.relativize(file).toString().replace('\\', '/');
+                try {
+                    files.put(relative, Files.readAllBytes(file));
+                } catch (IOException e) {
+                    throw new UncheckedIOException("failed to read " + file, e);
+                }
+            });
+        } catch (IOException e) {
+            throw new UncheckedIOException("failed to read the kit directory " + root, e);
+        }
+        return files;
     }
 
     private static Map<String, byte[]> readClasspath(String base) {
@@ -224,8 +220,8 @@ public final class StaticKitSource implements KitSource {
      * {@code /<base>/} in the whole address folds a tree that repeats the base
      * name: with {@code base = "kit"}, both {@code kit/a.md} and
      * {@code kit/manuals/kit/a.md} would come out as {@code a.md} and one of
-     * them would silently replace the other — including in the revision hash,
-     * so nothing would look wrong from either end.
+     * them would silently replace the other — and
+     * nothing would look wrong from either end.
      */
     private static @Nullable String relativise(String uri, List<String> roots, String marker) {
         String canonical = canonical(uri);

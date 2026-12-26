@@ -29,7 +29,7 @@ import org.springframework.web.servlet.DispatcherServlet;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
- * Exposes the kit endpoints once the application publishes a {@link KitSource}.
+ * Exposes the kit endpoint once the application publishes a {@link KitSource}.
  *
  * <p>Opt-in by presence, like the rest of Ode: the bean is the switch. That
  * matters more here than for a read-only endpoint — a kit carries tool

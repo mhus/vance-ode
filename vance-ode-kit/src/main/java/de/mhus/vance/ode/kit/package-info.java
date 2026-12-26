@@ -17,8 +17,8 @@
  * Serves this application's own kit to Vancetope.
  *
  * <p>Implement {@link de.mhus.vance.ode.kit.KitSource}, publish it as a bean,
- * and this module exposes the two endpoints Vancetope's kit provisioning
- * speaks. Nothing happens without that bean — a library must not start serving
+ * and this module exposes the endpoint Vancetope fetches the kit from when
+ * someone installs or updates it. Nothing happens without that bean — a library must not start serving
  * endpoints merely by being on the classpath.
  *
  * <p><b>What a kit is.</b> A bundle of documents, tool definitions, manuals and
@@ -50,9 +50,6 @@
  *       delivers it, so a signature would prove nothing that the transport and
  *       the credential do not already say. Vancetope treats {@code ODE} sources
  *       as unsigned by default, deliberately.
- *   <li><b>No poll interval.</b> How often a reader checks is the reader's
- *       configuration. Two ends declaring the same number is two numbers that
- *       drift.
  * </ul>
  */
 @org.jspecify.annotations.NullMarked

@@ -21,25 +21,10 @@ package de.mhus.vance.ode.kit;
  *
  * <p>Publish an implementation as a bean and this module serves the REST
  * contract over it. Several beans are normal — one per kit — and they are
- * dispatched by {@link OdeKitDeclaration#id()}.
+ * dispatched by {@link #id()}.
  *
- * <p><b>Three promises the caller relies on.</b>
- * <ol>
- *   <li><b>{@link #declare()} is cheap and does not build the kit.</b> A reader
- *       checks periodically whether anything changed; if answering that costs
- *       what an install costs, the check has to be made rare, and then changes
- *       arrive late.
- *   <li><b>{@link #build} answers in seconds.</b> It runs inside an install a
- *       person is waiting on.
- *   <li><b>The revision moves exactly when the bytes move.</b> Standing still
- *       while the content changes means the change is never picked up; moving
- *       while the content stands still means every tick refetches.
- * </ol>
- *
- * <p>And one about failure: <b>serving no kit is not an exception.</b> A source
- * that has nothing for this caller declares nothing, or is simply not published
- * as a bean. Throwing marks this application as broken and makes the reader back
- * off — right for a real fault, wrong for „nothing configured here".
+ * <p>The caller asks for a kit when a person installs or updates it, so
+ * <b>{@link #build} answers in seconds</b>: somebody is waiting on it.
  *
  * <p>Implementations must be safe to call from multiple threads. For the common
  * case of a fixed set of files see {@link StaticKitSource}.
@@ -47,19 +32,17 @@ package de.mhus.vance.ode.kit;
 public interface KitSource {
 
     /**
-     * What this source offers, without building it.
-     *
-     * <p>The declaration's {@code id} is also how {@link #build} is routed here,
-     * so it must be stable across restarts and across versions of this
-     * application.
+     * How the kit is addressed. Cheap, and stable across restarts and across
+     * versions of this application: a reader stores it as the origin of what it
+     * installed, so renaming it forks the installation instead of updating it.
      */
-    OdeKitDeclaration declare();
+    String id();
 
     /**
      * Assemble the kit for one request.
      *
      * <p>The request has already been routed: {@code request.kit()} equals this
-     * source's declared id. What the request says about tenant and project is
+     * source's {@link #id()}. What the request says about tenant and project is
      * free to shape the result — that is the reason this is a call and not a
      * static file — but nothing obliges it to.
      *
@@ -83,8 +66,8 @@ public interface KitSource {
      * <p><b>{@code encoding: plain} is what makes this work, and it is
      * accepted only from an Ode source.</b> Without the line the reader
      * expects {@code value} to be a vault blob and asks for a password to
-     * open it — which nobody can supply, because provisioning runs with no
-     * one watching. The result is not an error but an absent setting, and the
+     * open it — which nobody can supply, because an Ode source has no
+     * vault password to give. The result is not an error but an absent setting, and the
      * first symptom is an opaque 401 from whatever the kit configured. That
      * exception exists because an Ode bundle is built per request and handed
      * to an authenticated caller over TLS: there is no stored copy for a
